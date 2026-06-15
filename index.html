@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🍓 FRUIT BLASTER — HAND GUN EDITION</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+
+<style>
+  /* =====================================================
+     CSS VARIABLES — central colour palette for the game
+  ===================================================== */
+  :root {
+    --neon-green:  #39ff14;   /* crosshair / hit ring */
+    --neon-pink:   #ff2d78;   /* game over / bomb ring */
+    --neon-yellow: #ffe600;   /* timer / score popup   */
+    --neon-blue:   #00e5ff;   /* accent                */
+    --dark:        #0a0a12;   /* background base       */
+  }
+
+  /* ── RESET & BODY ── */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--dark);
+    /* Subtle scanline overlay to reinforce the arcade feel */
+    background-image: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.08) 2px,
+      rgba(0,0,0,0.08) 4px
+    );
+    font-family: 'Orbitron', monospace;
+    overflow: hidden;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ── MAIN GAME WRAPPER (800×600 fixed canvas) ── */
+  #wrapper {
+    position: relative;
+    width: 800px;
+    height: 600px;
+  }
+
+  /* Webcam mirror — flipped horizontally so it feels like a mirror */
+  #video {
+    position: absolute;
+    width: 800px;
+    height: 600px;
+    object-fit: cover;
+    transform: scaleX(-1);   /* mirror effect */
+    border-radius: 12px;
+    display: block;
+  }
+
+  /* Game canvas sits directly on top of the video feed */
+  #gameCanvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 800px; height: 600px;
+    border-radius: 12px;
+    cursor: none;   /* hide the system cursor */
+  }
+
+  /* Dark radial vignette to focus attention on the centre */
+  #vignette {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    background: radial-gradient(ellipse at center,
+      transparent 50%,
+      rgba(0,0,0,0.80) 100%);
+    pointer-events: none;
+  }
+
+  /* ── HUD (Heads-Up Display) bar at the top ── */
+  #hud {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 24px;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  .hud-box {
+    background: rgba(0, 0, 0, 0.60);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    padding: 6px 18px;
+    backdrop-filter: blur(6px);
+  }
+
+  .hud-label {
+    font-size: 10px;
+    letter-spacing: 3px;
+    color: rgba(255,255,255,0.45);
+    text-transform: uppercase;
+  }
+
+  .hud-value {
+    font-family: 'Bangers', cursive;
+    font-size: 30px;
+    letter-spacing: 2px;
+    line-height: 1;
+  }
+
+  #scoreVal { color: var(--neon-green); }
+  #timerVal { color: var(--neon-yellow); }
+  #comboVal { color: var(--neon-pink); }
+
+  /* Timer flashes red when 10 seconds or less remain */
+  .timer-urgent {
+    color: #ff3030 !important;
+    animation: blink 0.4s infinite;
+  }
+  @keyframes blink { 50% { opacity: 0.3; } }
+
+  /* ── START SCREEN ── */
+  #startScreen {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #0a0a1e 0%, #12002a 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 30;
+  }
+
+  #startScreen h1 {
+    font-family: 'Bangers', cursive;
+    font-size: 72px;
+    letter-spacing: 6px;
+    color: var(--neon-green);
+    text-shadow:
+      0 0 20px var(--neon-green),
+      0 0 60px rgba(57,255,20,0.4);
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { text-shadow: 0 0 20px var(--neon-green), 0 0 60px rgba(57,255,20,0.4); }
+    50% { text-shadow: 0 0 40px var(--neon-green), 0 0 100px rgba(57,255,20,0.7); }
+  }
+
+  #startScreen .subtitle {
+    font-size: 13px;
+    color: rgba(255,255,255,0.5);
+    letter-spacing: 4px;
+    margin-top: 8px;
+    margin-bottom: 36px;
+  }
+
+  .instructions {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 12px;
+    padding: 24px 36px;
+    max-width: 520px;
+    color: rgba(255,255,255,0.78);
+    font-size: 12px;
+    line-height: 2.1;
+    letter-spacing: 1px;
+    margin-bottom: 36px;
+  }
+
+  .instructions span { color: var(--neon-yellow); }
+
+  #startBtn {
+    font-family: 'Bangers', cursive;
+    font-size: 28px;
+    letter-spacing: 4px;
+    color: var(--dark);
+    background: var(--neon-green);
+    border: none;
+    border-radius: 50px;
+    padding: 12px 52px;
+    cursor: pointer;
+    box-shadow: 0 0 30px rgba(57,255,20,0.6);
+    transition: transform 0.15s, box-shadow 0.15s;
+  }
+  #startBtn:hover {
+    transform: scale(1.07);
+    box-shadow: 0 0 55px rgba(57,255,20,0.95);
+  }
+
+  /* ── GAME OVER SCREEN ── */
+  #gameOverScreen {
+    display: none;
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    background: rgba(0,0,0,0.88);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 30;
+    backdrop-filter: blur(8px);
+  }
+  #gameOverScreen.show { display: flex; }
+
+  #gameOverScreen h2 {
+    font-family: 'Bangers', cursive;
+    font-size: 80px;
+    letter-spacing: 8px;
+    color: var(--neon-pink);
+    text-shadow:
+      0 0 30px var(--neon-pink),
+      0 0 80px rgba(255,45,120,0.5);
+    animation: shake 0.08s infinite alternate;
+  }
+
+  @keyframes shake {
+    from { transform: translateX(-3px); }
+    to   { transform: translateX( 3px); }
+  }
+
+  #finalScore {
+    font-family: 'Bangers', cursive;
+    font-size: 52px;
+    color: var(--neon-yellow);
+    letter-spacing: 4px;
+    margin: 12px 0 36px;
+  }
+
+  #restartBtn {
+    font-family: 'Bangers', cursive;
+    font-size: 26px;
+    letter-spacing: 3px;
+    color: var(--dark);
+    background: var(--neon-pink);
+    border: none;
+    border-radius: 50px;
+    padding: 10px 46px;
+    cursor: pointer;
+    box-shadow: 0 0 30px rgba(255,45,120,0.6);
+    transition: transform 0.15s, box-shadow 0.15s;
+  }
+  #restartBtn:hover {
+    transform: scale(1.07);
+    box-shadow: 0 0 55px rgba(255,45,120,0.95);
+  }
+
+  /* ── CAMERA PERMISSION WARNING ── */
+  #camWarning {
+    display: none;
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.92);
+    border-radius: 12px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    color: #fff;
+    font-size: 14px;
+    letter-spacing: 2px;
+    gap: 14px;
+    z-index: 40;
+    text-align: center;
+    padding: 40px;
+  }
+  #camWarning.show { display: flex; }
+  #camWarning span { font-size: 42px; }
+
+  #wrapper::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    border: 2px solid rgba(57,255,20,0.28);
+    pointer-events: none;
+    z-index: 20;
+  }
+</style>
+</head>
+<body>
+
+<div id="wrapper">
+  <video id="video" autoplay playsinline muted></video>
+
+  <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+  <div id="vignette"></div>
+
+  <div id="hud">
+    <div class="hud-box">
+      <div class="hud-label">Score</div>
+      <div class="hud-value" id="scoreVal">0</div>
+    </div>
+    <div class="hud-box">
+      <div class="hud-label">Time</div>
+      <div class="hud-value" id="timerVal">60</div>
+    </div>
+    <div class="hud-box">
+      <div class="hud-label">Combo</div>
+      <div class="hud-value" id="comboVal">x1</div>
+    </div>
+  </div>
+
+  <div id="startScreen">
+    <h1>🍓 FRUIT BLASTER</h1>
+    <div class="subtitle">HAND GUN EDITION</div>
+    <div class="instructions">
+      🖐️ Shape your hand like a <span>finger gun</span><br>
+      👆 Your <span>index fingertip</span> controls the crosshair<br>
+      ⏱ Hold the aim for <span>0.4 seconds</span> to shoot!<br>
+      🍎🍌🍓 Fruits = <span>+10 pts</span> &nbsp;|&nbsp; 💣 Bomb = <span>-5 pts</span><br>
+      ⚡ Build a <span>combo streak</span> to multiply your score!<br>
+      ⏳ 60 seconds — beat your highest score!
+    </div>
+    <button id="startBtn" onclick="startGame()">▶ START GAME</button>
+  </div>
+
+  <div id="gameOverScreen">
+    <h2>GAME OVER</h2>
+    <div id="finalScore">SCORE : 0</div>
+    <button id="restartBtn" onclick="restartGame()">↺ PLAY AGAIN</button>
+  </div>
+
+  <div id="camWarning">
+    <span>📷</span>
+    <strong>Camera access required!</strong><br>
+    Please allow camera permission and reload the page<br>
+    to play Fruit Blaster.
+  </div>
+</div>
+
+<script>
+// ==========================================================
+//  SECTION 1 — CANVAS & CONTEXT SETUP
+// ==========================================================
+var canvas = document.getElementById('gameCanvas');
+var ctx = canvas.getContext('2d');
+var W = 800;
+var H = 600;
+
+// ==========================================================
+//  SECTION 2 — GAME STATE VARIABLES
+// ==========================================================
+var gameRunning = false;   
+var score       = 0;       
+var timeLeft    = 60;      
+var combo       = 1;       
+var comboTimer  = null;    
+
+var aim = {
+  x: -999,       
+  y: -999,
+  visible: false 
+};
+
+var holdMap = {};
+var HOLD_MS = 400;
+
+var objects   = [];   
+var particles = [];   
+var popups    = [];   
+
+var objId = 0;
+var timerInterval = null;
+var spawnInterval = null;
+
+// ==========================================================
+//  SECTION 3 — PNG IMAGE ASSETS
+// ==========================================================
+var imgApple  = new Image();
+var imgGraph  = new Image();
+var imgBanana = new Image();
+var imgBomb   = new Image();
+
+// Make sure these filenames match your actual images perfectly!
+imgApple.src  = 'apple_dot.png';
+imgGraph.src  = 'graph_dot.png';
+imgBanana.src = 'banana_dot.png';
+imgBomb.src   = 'bomb_dot.png';
+
+// ==========================================================
+//  SECTION 4 — OBJECT DEFINITIONS (Size increased & 원 배경 제거용 세팅)
+// ==========================================================
+var FRUIT_TYPES = [
+  {
+    label: 'apple',
+    img:   imgApple,
+    glow:  '#ff3a3a',    // Red particles / glow
+    score: 10,
+    r:     48            // Enlarged size (was 28)
+  },
+  {
+    label: 'graph',
+    img:   imgGraph,
+    glow:  '#ff2d78',    // Juicy Pink particles / glow
+    score: 10,
+    r:     45            // Enlarged size (was 26)
+  },
+  {
+    label: 'banana',
+    img:   imgBanana,
+    glow:  '#ffe600',    // Bright Yellow particles / glow
+    score: 10,
+    r:     46            // Enlarged size (was 26)
+  }
+];
+
+var BOMB = {
+  label:  'bomb',
+  img:    imgBomb,
+  glow:   '#ff1111',   // Dangerous Dark Red glow
+  score:  -5,          
+  r:      50,          // Enlarged bomb size (was 30)
+  isBomb: true         
+};
+
+// ==========================================================
+//  SECTION 5 — SPAWN OBJECTS
+// ==========================================================
+function spawnObject() {
+  var isBomb = (Math.random() < 0.22);
+  var def;   
+
+  if (isBomb) {
+    def = BOMB;
+  } else {
+    var randomIndex = Math.floor(Math.random() * FRUIT_TYPES.length);
+    def = FRUIT_TYPES[randomIndex];
+  }
+
+  var r = def.r;
+
+  var newObj = {
+    id:     objId,           
+    x:      r + Math.random() * (W - r * 2),  
+    y:      -r,              
+    vy:     1.8 + Math.random() * 2.0, // Speed tweaked slightly for larger targets
+    r:      r,
+    label:  def.label,
+    img:    def.img,
+    glow:   def.glow,
+    score:  def.score,
+    isBomb: def.isBomb || false   
+  };
+
+  objects.push(newObj);
+  objId = objId + 1;  
+}
+
+// ==========================================================
+//  SECTION 6 — JUICED UP PARTICLE EFFECTS (폭탄 초강력화 & 과일별 컬러 극대화)
+// ==========================================================
+function burst(x, y, color, isBomb) {
+  var numParticles;
+  var maxSpeed;
+
+  // If it's a bomb, trigger a massive high-speed explosion!
+  if (isBomb) {
+    numParticles = 40;  // Intense amount of particles
+    maxSpeed = 10;      // Blast outwards much faster
+  } else {
+    numParticles = 24;  // Big satisfying crunch for fruits (was 16)
+    maxSpeed = 6;       
+  }
+
+  for (var i = 0; i < numParticles; i++) {
+    var angle = (Math.PI * 2 * i) / numParticles + Math.random() * 0.6;
+    var speed = 3 + Math.random() * maxSpeed;
+
+    var particle = {
+      x:     x,                          
+      y:     y,                          
+      vx:    Math.cos(angle) * speed,    
+      vy:    Math.sin(angle) * speed,    
+      alpha: 1.0,                        
+      r:     isBomb ? (3 + Math.random() * 7) : (4 + Math.random() * 5), // Variable sizing for bomb fragments
+      color: color,                      
+      isSpark: (Math.random() < 0.40)
+    };
+
+    particles.push(particle);
+  }
+}
+
+// ==========================================================
+//  SECTION 7 — SCORE POPUPS
+// ==========================================================
+function addPopup(x, y, text, color) {
+  var popup = {
+    x:     x,
+    y:     y,
+    text:  text,
+    color: color,
+    vy:    -2.0,    
+    alpha: 1.0      
+  };
+  popups.push(popup);
+}
+
+// ==========================================================
+//  SECTION 8 — MAIN GAME LOOP
+// ==========================================================
+function gameLoop() {
+  if (!gameRunning) {
+    return;
+  }
+
+  ctx.clearRect(0, 0, W, H);
+
+  // ── UPDATE & DRAW FALLING OBJECTS ──
+  for (var i = objects.length - 1; i >= 0; i--) {
+    var o = objects[i];
+    o.y = o.y + o.vy;
+
+    if (o.y - o.r > H) {
+      objects.splice(i, 1);   
+      delete holdMap[o.id];   
+      continue;               
+    }
+
+    var dx   = aim.x - o.x;
+    var dy   = aim.y - o.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    var aimed = aim.visible && (dist < o.r + 15); // Hit-box leniency adjusted for bigger sizes
+
+    if (aimed) {
+      if (holdMap[o.id] === undefined) {
+        holdMap[o.id] = performance.now();
+      }
+
+      var held = performance.now() - holdMap[o.id];
+      var progress = held / HOLD_MS;
+      if (progress > 1) {
+        progress = 1;
+      }
+
+      // Progress Ring around the raw image
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.r + 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+      ctx.strokeStyle = o.isBomb ? '#ff5c5c' : '#39ff14';
+      ctx.lineWidth = 5;
+      ctx.shadowColor = o.isBomb ? '#ff5c5c' : '#39ff14';
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      if (held >= HOLD_MS) {
+        triggerHit(o, i);
+        continue;   
+      }
+    } else {
+      delete holdMap[o.id];
+    }
+
+    drawObject(o, aimed);
+  }
+
+  // ── UPDATE & DRAW PARTICLES ──
+  for (var j = particles.length - 1; j >= 0; j--) {
+    var p = particles[j];
+    p.x = p.x + p.vx;
+    p.y = p.y + p.vy;
+    p.vy = p.vy + 0.20; // Gravity pulling particles down
+    p.alpha = p.alpha - 0.025;
+
+    if (p.alpha <= 0) {
+      particles.splice(j, 1);
+      continue;
+    }
+
+    var alphaHex = Math.floor(p.alpha * 255).toString(16);
+    if (alphaHex.length < 2) {
+      alphaHex = '0' + alphaHex;
+    }
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.alpha, 0, Math.PI * 2);
+    ctx.fillStyle = p.color + alphaHex;
+
+    if (p.isSpark) {
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur  = 10;
+    }
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  // ── UPDATE & DRAW SCORE POPUPS ──
+  for (var k = popups.length - 1; k >= 0; k--) {
+    var pop = popups[k];
+    pop.y     = pop.y + pop.vy;
+    pop.alpha = pop.alpha - 0.022;
+
+    if (pop.alpha <= 0) {
+      popups.splice(k, 1);
+      continue;
+    }
+
+    ctx.save();
+    ctx.globalAlpha  = pop.alpha;
+    ctx.font         = 'bold 24px Orbitron, monospace';
+    ctx.fillStyle    = pop.color;
+    ctx.shadowColor  = pop.color;
+    ctx.shadowBlur   = 14;
+    ctx.textAlign    = 'center';
+    ctx.fillText(pop.text, pop.x, pop.y);
+    ctx.restore();
+  }
+
+  // ── DRAW CROSSHAIR ──
+  if (aim.visible) {
+    drawCrosshair(aim.x, aim.y);
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+// ==========================================================
+//  SECTION 9 — DRAW FUNCTIONS (원형 배경 제거 완료)
+// ==========================================================
+function drawObject(obj, isAimed) {
+  ctx.save();   
+
+  // Beautiful glowing shadow aura direct on the fruit silhouette
+  ctx.shadowColor = obj.glow;
+  ctx.shadowBlur  = isAimed ? 36 : 18;  
+
+  // Draw the custom PNG image centred perfectly (No dark circle container anymore!)
+  var diameter = obj.r * 2;
+  ctx.drawImage(obj.img, obj.x - obj.r, obj.y - obj.r, diameter, diameter);
+
+  ctx.restore();   
+}
+
+function drawCrosshair(x, y) {
+  var size = 22;   
+  var gap  = 7;    
+
+  ctx.save();
+  ctx.strokeStyle = '#39ff14';
+  ctx.lineWidth   = 2;
+  ctx.shadowColor = '#39ff14';
+  ctx.shadowBlur  = 14;
+
+  ctx.beginPath();
+  ctx.moveTo(x - size, y);  ctx.lineTo(x - gap, y);   
+  ctx.moveTo(x + gap, y);   
+  ctx.lineTo(x + size, y);  
+  ctx.moveTo(x, y - size);  ctx.lineTo(x, y - gap);   
+  ctx.moveTo(x, y + gap);   ctx.lineTo(x, y + size);  
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(x, y, 4, 0, Math.PI * 2);
+  ctx.strokeStyle = '#ff2d78';
+  ctx.shadowColor = '#ff2d78';
+  ctx.shadowBlur  = 10;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+// ==========================================================
+//  SECTION 10 — HIT LOGIC
+// ==========================================================
+function triggerHit(obj, index) {
+  var points = obj.score * combo;
+  score = score + points;
+
+  if (score < 0) {
+    score = 0;
+  }
+
+  if (!obj.isBomb) {
+    combo = combo + 1;
+    if (combo > 5) {
+      combo = 5;
+    }
+
+    clearTimeout(comboTimer);
+    comboTimer = setTimeout(function() {
+      combo = 1;
+      updateHUD();
+    }, 3000);
+  } else {
+    combo = 1;
+    clearTimeout(comboTimer);
+  }
+
+  // Spawn custom-sized particles based on item type
+  burst(obj.x, obj.y, obj.glow, obj.isBomb);
+
+  var popupText = '';
+  if (!obj.isBomb && combo > 2) {
+    popupText = 'x' + (combo - 1) + ' ';  
+  }
+  if (points >= 0) {
+    popupText = popupText + '+' + points;
+  } else {
+    popupText = popupText + points;        
+  }
+
+  var popupColor = obj.isBomb ? '#ff5c5c' : '#39ff14';
+  addPopup(obj.x, obj.y - obj.r - 12, popupText, popupColor);
+
+  objects.splice(index, 1);
+  delete holdMap[obj.id];
+
+  updateHUD();
+}
+
+// ==========================================================
+//  SECTION 11 — HUD UPDATE
+// ==========================================================
+function updateHUD() {
+  document.getElementById('scoreVal').textContent = score;
+  document.getElementById('comboVal').textContent = 'x' + combo;
+
+  var timerEl = document.getElementById('timerVal');
+  timerEl.textContent = timeLeft;
+
+  if (timeLeft <= 10) {
+    timerEl.className = 'hud-value timer-urgent';
+  } else {
+    timerEl.className = 'hud-value';
+  }
+}
+
+// ==========================================================
+//  SECTION 12 — GAME START, END, RESTART
+// ==========================================================
+function startGame() {
+  document.getElementById('startScreen').style.display = 'none';
+
+  score     = 0;
+  timeLeft  = 60;
+  combo     = 1;
+  objects   = [];
+  particles = [];
+  popups = [];
+  holdMap   = {};
+
+  updateHUD();
+  gameRunning = true;
+
+  timerInterval = setInterval(function() {
+    timeLeft = timeLeft - 1;
+    updateHUD();
+    if (timeLeft <= 0) {
+      endGame();
+    }
+  }, 1000);
+
+  spawnInterval = setInterval(spawnObject, 900);
+
+  setTimeout(spawnObject, 0);
+  setTimeout(spawnObject, 250);
+  setTimeout(spawnObject, 500);
+
+  requestAnimationFrame(gameLoop);
+}
+
+function endGame() {
+  gameRunning = false;
+  clearInterval(timerInterval);
+  clearInterval(spawnInterval);
+  ctx.clearRect(0, 0, W, H);
+
+  document.getElementById('finalScore').textContent = 'SCORE : ' + score;
+  document.getElementById('gameOverScreen').classList.add('show');
+}
+
+function restartGame() {
+  document.getElementById('gameOverScreen').classList.remove('show');
+  startGame();
+}
+
+// ==========================================================
+//  SECTION 13 — MEDIAPIPE HAND TRACKING (손만 보이면 무조건 조준 모드)
+// ==========================================================
+function isGunShape(landmarks) {
+  // Always returns true so any hand pose controls the weapon for smooth testing!
+  return true;
+}
+
+var hands = new Hands({
+  locateFile: function(file) {
+    return 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + file;
+  }
+});
+
+hands.setOptions({
+  maxNumHands:           1,     
+  modelComplexity:       1,     
+  minDetectionConfidence: 0.7,  
+  minTrackingConfidence:  0.6   
+});
+
+hands.onResults(function(results) {
+  if (!gameRunning) {
+    return;
+  }
+
+  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+    var landmarks = results.multiHandLandmarks[0];  
+
+    if (isGunShape(landmarks)) {
+      var tipX = (1 - landmarks[8].x) * W;
+      var tipY = landmarks[8].y * H;
+
+      aim.x       = tipX;
+      aim.y       = tipY;
+      aim.visible = true;
+    } else {
+      aim.visible = false;
+    }
+  } else {
+    aim.visible = false;
+  }
+});
+
+// ==========================================================
+//  SECTION 14 — WEBCAM SETUP
+// ==========================================================
+var video = document.getElementById('video');
+
+navigator.mediaDevices.getUserMedia({
+  video: {
+    width: 800,
+    height: 600,
+    facingMode: 'user'    
+  }
+})
+.then(function(stream) {
+  video.srcObject = stream;
+  video.play();
+
+  var camera = new Camera(video, {
+    onFrame: async function() {
+      await hands.send({ image: video });
+    },
+    width:  800,
+    height: 600
+  });
+
+  camera.start();
+})
+.catch(function(error) {
+  console.error('Camera error:', error);
+  document.getElementById('camWarning').classList.add('show');
+});
+</script>
+</body>
+</html>
